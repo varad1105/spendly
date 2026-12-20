@@ -28,13 +28,21 @@ describe("getSampleEntryDates", () => {
     });
   });
 
-  it("uses the 1st-5th early in the month so dates stay distinct", () => {
+  it("never uses future dates early in the month", () => {
+    const dates = getSampleEntryDates(new Date("2026-03-03T10:00:00.000Z"));
+    expect(dates).toHaveLength(5);
+    dates.forEach((date) => {
+      expect(date >= "2026-03-01").toBe(true);
+      expect(date <= "2026-03-03").toBe(true);
+    });
+
+    // On the 1st every sample entry must be dated the 1st.
     expect(getSampleEntryDates(new Date("2026-03-01T00:10:00.000Z"))).toEqual([
       "2026-03-01",
-      "2026-03-02",
-      "2026-03-03",
-      "2026-03-04",
-      "2026-03-05",
+      "2026-03-01",
+      "2026-03-01",
+      "2026-03-01",
+      "2026-03-01",
     ]);
   });
 

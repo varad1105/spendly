@@ -5,8 +5,10 @@ import {
   WARNING_THRESHOLD,
   calcPercent,
   evaluateAlerts,
+  getRequiredAlertLevels,
   getStatus,
   groupBy,
+  reconcileAlerts,
 } from "./budgetLogic";
 
 describe("budget thresholds", () => {
@@ -89,6 +91,43 @@ describe("evaluateAlerts", () => {
       "critical",
     ]);
     expect(evaluateAlerts(["warning", "critical"], 1200, 1000)).toEqual([]);
+  });
+});
+
+describe("getRequiredAlertLevels", () => {
+  it("returns the levels required at each threshold", () => {
+    expect(getRequiredAlertLevels(79.99)).toEqual([]);
+    expect(getRequiredAlertLevels(80)).toEqual(["warning"]);
+    expect(getRequiredAlertLevels(99.99)).toEqual(["warning"]);
+    expect(getRequiredAlertLevels(100)).toEqual(["warning", "critical"]);
+    expect(getRequiredAlertLevels(250)).toEqual(["warning", "critical"]);
+  });
+});
+
+describe("reconcileAlerts", () => {
+  it("adds both warning and critical when jumping straight past 100%", () => {
+    const alerts = reconcileAlerts([], 1200, 1000);
+    expect(alerts.map((alert) => alert.level)).toEqual(["warning", "critical"]);
+    expect(alerts[0].message).toBe("Warning: 120% of budget used");
+    expect(alerts[1].message).toBe("Critical: 120% of budget used");
+  });
+
+  it("keeps existing alert records, updates their message and drops stale levels", () => {
+    const previous = [
+      { id: "a1", level: "warning", message: "old", createdAt: "t1" },
+      { id: "a2", level: "critical", message: "old", createdAt: "t2" },
+    ];
+
+    const warningOnly = reconcileAlerts(previous, 900, 1000);
+    expect(warningOnly).toHaveLength(1);
+    expect(warningOnly[0]).toMatchObject({
+      id: "a1",
+      level: "warning",
+      message: "Warning: 90% of budget used",
+      createdAt: "t1",
+    });
+
+    expect(reconcileAlerts(previous, 500, 1000)).toEqual([]);
   });
 });
 

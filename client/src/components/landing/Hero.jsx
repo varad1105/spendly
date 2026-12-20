@@ -97,7 +97,7 @@ const Hero = () => {
       <div className="mx-auto grid max-w-7xl items-center gap-12 px-6 py-20 lg:grid-cols-2 lg:py-28">
         <div>
           <h1 className="text-4xl font-bold tracking-tight text-surface sm:text-5xl">
-            Know what your cloud costs. Get warned before the bill arrives.
+            Know what your cloud costs are. Get warned before the bill arrives.
           </h1>
           <p className="mt-6 max-w-xl text-base leading-7 text-surface/85 sm:text-lg">
             Spendly helps teams track cloud spend by service and team, set

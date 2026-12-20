@@ -1,5 +1,6 @@
 const Team = require("../models/Team");
 const CostEntry = require("../models/CostEntry");
+const Budget = require("../models/Budget");
 const AppError = require("../utils/AppError");
 
 // Fields of the creator that are safe and useful to show with a team.
@@ -95,13 +96,22 @@ const deleteTeam = async (id) => {
     throw new AppError("Team not found", 404);
   }
 
-  // Block deletion while cost entries still point at this team, otherwise
-  // those entries would reference a team that no longer exists.
+  // Block deletion while cost entries or budgets still point at this team,
+  // otherwise those documents would reference a team that no longer exists.
   const isInUse = await CostEntry.exists({ team: team._id });
 
   if (isInUse) {
     throw new AppError(
       "Cannot delete this team because cost entries still reference it",
+      409
+    );
+  }
+
+  const hasBudgets = await Budget.exists({ team: team._id });
+
+  if (hasBudgets) {
+    throw new AppError(
+      "Cannot delete this team because budgets still reference it",
       409
     );
   }

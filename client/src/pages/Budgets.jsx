@@ -8,6 +8,7 @@ import {
   formatCurrency,
   formatMonthYear,
 } from "../services/format";
+import { notifyAlertsChanged } from "../utils/alertEvents";
 import Button from "../components/Button";
 import Input from "../components/Input";
 import Select from "../components/Select";
@@ -41,18 +42,26 @@ const STATUS_STYLES = {
   },
 };
 
-// Year options for the form: this year and the next few years.
-const CURRENT_YEAR = new Date().getFullYear();
-const YEAR_OPTIONS = Array.from({ length: 6 }, (_, index) => CURRENT_YEAR - 1 + index);
+// The API accepts budget years from 2000 to 2100; offer exactly that range.
+const MIN_BUDGET_YEAR = 2000;
+const MAX_BUDGET_YEAR = 2100;
+const YEAR_OPTIONS = Array.from(
+  { length: MAX_BUDGET_YEAR - MIN_BUDGET_YEAR + 1 },
+  (_, index) => MIN_BUDGET_YEAR + index
+);
 
-// A brand new budget defaults to the current month/year with no limit yet.
-const getEmptyForm = () => ({
-  team: "",
-  service: "", // "" = team-wide (all services); sent to the API as null
-  month: String(new Date().getMonth() + 1),
-  year: String(CURRENT_YEAR),
-  monthlyLimit: "",
-});
+// A brand new budget defaults to the current UTC month/year with no limit yet.
+const getEmptyForm = () => {
+  const now = new Date();
+
+  return {
+    team: "",
+    service: "", // "" = team-wide (all services); sent to the API as null
+    month: String(now.getUTCMonth() + 1),
+    year: String(now.getUTCFullYear()),
+    monthlyLimit: "",
+  };
+};
 
 /**
  * Client-side validation that mirrors the backend's budget rules.
@@ -83,8 +92,8 @@ const validateBudgetForm = (form) => {
 
   if (!form.year) {
     errors.year = "Year is required";
-  } else if (Number(form.year) < 2000 || Number(form.year) > 2100) {
-    errors.year = "Year must be between 2000 and 2100";
+  } else if (Number(form.year) < MIN_BUDGET_YEAR || Number(form.year) > MAX_BUDGET_YEAR) {
+    errors.year = `Year must be between ${MIN_BUDGET_YEAR} and ${MAX_BUDGET_YEAR}`;
   }
 
   return errors;
@@ -244,6 +253,8 @@ const Budgets = () => {
         showToast("Budget created", "success");
       }
       setFormOpen(false);
+      // Creating or editing a budget can create/update/remove alerts.
+      notifyAlertsChanged();
       setReloadKey((key) => key + 1);
     } catch (err) {
       // A 409 here is a duplicate budget; the backend sends a readable message
@@ -278,6 +289,8 @@ const Budgets = () => {
       await api.delete(`/budgets/${deleteTarget._id}`);
       showToast("Budget deleted", "success");
       setDeleteTarget(null);
+      // Deleting a budget also removes its alerts.
+      notifyAlertsChanged();
       setReloadKey((key) => key + 1);
     } catch (err) {
       setDeleteError(getErrorMessage(err, "Could not delete the budget."));

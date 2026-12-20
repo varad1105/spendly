@@ -28,6 +28,8 @@
   /* Chart palette (order matters: brand, accent, navy, slate, warning, indigo) */
   --color-chart-slate: #94A3B8;
   --color-chart-indigo: #6366F1;
+  --color-chart-pink: #DB2777;
+  --color-chart-teal: #0D9488;
 
   /* Inter with a system sans-serif fallback */
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",

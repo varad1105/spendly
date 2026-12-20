@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import api, { getErrorMessage } from "../services/api";
 import { useToast } from "../components/Toast";
 import { formatDateTime } from "../services/format";
+import { notifyAlertsChanged } from "../utils/alertEvents";
 import Button from "../components/Button";
 import Loader from "../components/Loader";
 import EmptyState from "../components/EmptyState";
@@ -84,6 +85,7 @@ const Alerts = () => {
       });
 
       showToast("Alert marked as read", "success");
+      notifyAlertsChanged();
     } catch (err) {
       showToast(getErrorMessage(err, "Could not mark the alert as read."), "error");
     } finally {

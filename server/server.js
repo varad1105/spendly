@@ -24,8 +24,28 @@ const app = express();
 // Adds common security-related HTTP headers.
 app.use(helmet());
 
-// Only allows browsers from our React app (CLIENT_URL) to call this API.
-app.use(cors({ origin: process.env.CLIENT_URL }));
+// Allows browsers from our React app (local + Vercel + CLIENT_URL) to call this API.
+const allowedOrigins = [
+  "http://localhost:5173",
+  "https://spendly-sandy-seven.vercel.app",
+  process.env.CLIENT_URL?.trim().replace(/\/+$/, ""),
+].filter(Boolean);
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    // Allow non-browser requests (curl, Postman, Render health checks) and allowed origins.
+    if (!origin || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS blocked for origin: ${origin}`));
+  },
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+};
+
+app.use(cors(corsOptions));
+app.options("*", cors(corsOptions));
 
 // Logs incoming requests. "dev" gives short colored output for development.
 app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));

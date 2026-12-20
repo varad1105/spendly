@@ -1,5 +1,6 @@
 const Service = require("../models/Service");
 const CostEntry = require("../models/CostEntry");
+const Budget = require("../models/Budget");
 const AppError = require("../utils/AppError");
 
 /**
@@ -98,13 +99,22 @@ const deleteService = async (id) => {
     throw new AppError("Service not found", 404);
   }
 
-  // Block deletion while cost entries still point at this service, otherwise
-  // those entries would reference a service that no longer exists.
+  // Block deletion while cost entries or budgets still point at this service,
+  // otherwise those documents would reference a service that no longer exists.
   const isInUse = await CostEntry.exists({ service: service._id });
 
   if (isInUse) {
     throw new AppError(
       "Cannot delete this service because cost entries still reference it",
+      409
+    );
+  }
+
+  const hasBudgets = await Budget.exists({ service: service._id });
+
+  if (hasBudgets) {
+    throw new AppError(
+      "Cannot delete this service because budgets still reference it",
       409
     );
   }

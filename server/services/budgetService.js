@@ -3,7 +3,7 @@ const Team = require("../models/Team");
 const Service = require("../models/Service");
 const Alert = require("../models/Alert");
 const AppError = require("../utils/AppError");
-const { getSpentForBudget } = require("./alertService");
+const { getSpentForBudget, syncBudgetAlerts } = require("./alertService");
 const {
   roundToTwoDecimals,
   calculatePercentUsed,
@@ -96,6 +96,10 @@ const createBudget = async (data) => {
 
   await budget.populate(POPULATE);
 
+  // Spend may already be above 80% / 100% when the budget is created, so
+  // reconcile alerts immediately rather than waiting for the next cost entry.
+  await syncBudgetAlerts(budget);
+
   return budget;
 };
 
@@ -158,6 +162,10 @@ const updateBudget = async (id, data) => {
 
   await budget.save();
   await budget.populate(POPULATE);
+
+  // Editing the limit or scope can create alerts, change their messages, or
+  // make existing alerts obsolete; reconcile them with the updated budget.
+  await syncBudgetAlerts(budget);
 
   return budget;
 };

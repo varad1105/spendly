@@ -8,19 +8,21 @@ export const SAMPLE_AMOUNTS = [125.5, 84.25, 240.75, 65.25, 49.5];
 const padTwoDigits = (value) => String(value).padStart(2, "0");
 
 /**
- * Returns five distinct "YYYY-MM-DD" dates inside the current UTC month
- * (the same month the server uses for budgets). Dates are spread from the
- * 1st up to today when possible, so they are never in the future; in the
- * first four days of a month we use the 1st-5th so all five dates differ.
+ * Returns five "YYYY-MM-DD" dates inside the current UTC month (the same
+ * month the server uses for budgets). Dates are spread from the 1st up to
+ * today, so they are never in the future. In the first four days of a month
+ * there are fewer than five days so far, so some entries share a date rather
+ * than being placed tomorrow.
  */
 export const getSampleEntryDates = (now = new Date()) => {
   const year = now.getUTCFullYear();
   const monthIndex = now.getUTCMonth();
-  const lastDay = Math.max(now.getUTCDate(), SAMPLE_ENTRY_COUNT);
+  const lastDay = now.getUTCDate();
 
   return Array.from({ length: SAMPLE_ENTRY_COUNT }, (_, index) => {
-    const day = Math.round(
-      1 + ((lastDay - 1) * index) / (SAMPLE_ENTRY_COUNT - 1)
+    const day = Math.min(
+      lastDay,
+      Math.round(1 + ((lastDay - 1) * index) / (SAMPLE_ENTRY_COUNT - 1))
     );
     return `${year}-${padTwoDigits(monthIndex + 1)}-${padTwoDigits(day)}`;
   });

@@ -13,7 +13,12 @@ const { getBudgetsStatus } = require("./budgetService");
 const sumCostsInRange = async (start, end) => {
   const [result] = await CostEntry.aggregate([
     { $match: { date: { $gte: start, $lt: end } } },
-    { $group: { _id: null, total: { $sum: "$amount" } } },
+    {
+      $group: {
+        _id: null,
+        total: { $sum: { $ifNull: ["$amountUsd", "$amount"] } },
+      },
+    },
   ]);
 
   // When nothing matches, $group produces no document at all -> result is undefined.
@@ -109,7 +114,7 @@ const getSpendByService = async ({ from, to } = {}) => {
 
   return CostEntry.aggregate([
     { $match: match },
-    { $group: { _id: "$service", total: { $sum: "$amount" } } },
+    { $group: { _id: "$service", total: { $sum: { $ifNull: ["$amountUsd", "$amount"] } } } },
     {
       $lookup: {
         from: "services",
@@ -147,7 +152,7 @@ const getSpendByTeam = async ({ from, to } = {}) => {
 
   return CostEntry.aggregate([
     { $match: match },
-    { $group: { _id: "$team", total: { $sum: "$amount" } } },
+    { $group: { _id: "$team", total: { $sum: { $ifNull: ["$amountUsd", "$amount"] } } } },
     {
       $lookup: {
         from: "teams",
@@ -208,7 +213,7 @@ const getSpendTrend = async (months = 6) => {
     {
       $group: {
         _id: { year: { $year: "$date" }, month: { $month: "$date" } },
-        total: { $sum: "$amount" },
+        total: { $sum: { $ifNull: ["$amountUsd", "$amount"] } },
       },
     },
   ]);

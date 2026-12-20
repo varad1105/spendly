@@ -256,9 +256,8 @@ const Admin = () => {
       setDeleteTarget(null);
       setReloadKey((key) => key + 1);
     } catch (err) {
-      // 409: still referenced by cost entries. The server's message says so
-      // ("Cannot delete this team because cost entries still reference it").
-      // Keep the modal open so the admin can read it.
+      // 409: still referenced by cost entries or budgets. The server's message
+      // says which one, and we keep the modal open so the admin can read it.
       setDeleteError(getErrorMessage(err, "Could not delete. Please try again."));
     } finally {
       setDeleting(false);
@@ -624,8 +623,8 @@ const Admin = () => {
 
             <p className="text-xs text-muted">
               {deleteTarget.type === "team"
-                ? "A team that still has cost entries cannot be deleted."
-                : "A service that is still used by cost entries cannot be deleted."}
+                ? "A team that still has cost entries or budgets cannot be deleted."
+                : "A service that is still used by cost entries or budgets cannot be deleted."}
             </p>
           </div>
         )}

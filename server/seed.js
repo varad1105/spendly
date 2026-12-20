@@ -150,6 +150,7 @@ const buildCostEntries = ({ today, admin, member, teams, services }) => {
           team: team._id,
           service: service._id,
           amount,
+          amountUsd: amount, // every seeded entry is USD
           currency: "USD",
           date,
           notes: `${service.name} usage for ${monthName} ${date.getUTCFullYear()}`,

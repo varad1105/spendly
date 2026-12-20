@@ -27,29 +27,33 @@ Spendly is a full-stack MERN-style web app split into two folders:
 ### Dashboard (`/dashboard`)
 - Summary cards: **This month**, **Last month**, **Change vs last month**, **Unread alerts**.
 - Charts: monthly spend trend (last 6 months), spend by service, spend by team, and budget progress.
+- All totals and charts are in **USD**: non-USD cost entries are converted using the fixed reference rates in `server/utils/currency.js` before aggregation. The donut chart uses distinct colours per service, generated on demand beyond the fixed palette.
 - Empty states and error/retry handling.
 
 ### Costs (`/costs`)
 - Create, edit and delete cost entries (team, service, amount, currency, date, notes).
-- Filter by team, service, provider and date range; sort and paginate results.
+- Supported currencies: `USD`, `EUR`, `GBP`, `CAD`, `AUD`, `INR`, `JPY`, `SGD`. Each entry stores its original amount/currency plus an `amountUsd` equivalent; list rows show the original currency, while budgets and dashboards use the USD equivalent.
+- Filter by team, service, provider and date range; sort by date/amount/created time and paginate results.
 - Members can only edit/delete their own entries; admins can modify any entry.
-- Admin-only **Add sample entries** button in the empty state: posts 5 sample entries one after another through the existing `POST /api/costs` endpoint, shows progress/errors, and refreshes the list.
+- Admin-only **Add sample entries** button in the empty state: posts 5 sample entries one after another through the existing `POST /api/costs` endpoint, shows progress/errors, and refreshes the list. Sample dates are clamped to the current UTC month and never fall in the future.
 
 ### Budgets (`/budgets`)
 - Monthly budgets per team (team-wide) or per team + service.
 - One budget per team + service + month + year (unique index).
-- Status calculation via `GET /api/budgets/status`: `green` (< 80%), `yellow` (80–99.99%), `red` (≥ 100%), with spent, remaining and percent used.
+- Status calculation via `GET /api/budgets/status`: `green` (< 80%), `yellow` (80–99.99%), `red` (≥ 100%), with spent, remaining and percent used (spending converted to USD).
+- The month/year default to the current UTC month/year; the year picker accepts the full API range (`2000`–`2100`) and always includes the selected budget's year.
 - Reads for any logged-in user; create/update/delete are admin-only.
 
 ### Alerts (`/alerts`)
-- Budget thresholds are checked whenever a cost entry is created, updated or deleted.
-- Generates **warning** alerts at ≥ 80% and **critical** alerts at ≥ 100% of a budget.
-- Duplicate alerts are prevented by an upsert + unique index on budget/level/month/year.
-- Unread filter, mark-as-read action, and unread count badge in the navbar bell.
+- Budget thresholds are reconciled whenever a cost entry is created, updated or deleted, or when a budget is created or edited. Moving a cost to another team, service or month re-evaluates both the old and new budgets.
+- Generates **warning** alerts at ≥ 80% and **critical** alerts at ≥ 100% of a budget. A jump straight past 100% creates both warning and critical alerts, matching the landing-page playground.
+- Alerts that are no longer justified (spending dropped below a threshold, or budget limit/scope changed) are removed; messages on remaining alerts are refreshed while preserving `isRead`. Duplicate alerts are prevented by an upsert + unique index on budget/level/month/year.
+- Unread filter, mark-as-read action, and unread count badge in the navbar bell. The badge refreshes immediately after alert/cost/budget mutations and on window focus, without needing a navigation.
 
 ### Admin (`/admin`)
 - Admin-only page with **Teams** and **Services** tabs.
 - Manage teams (name, description) and services (name, provider `AWS` / `Azure` / `GCP` / `Other`, category `compute` / `storage` / `database` / `network` / `other`).
+- Deleting a team or service is blocked with `409` while cost entries **or budgets** still reference it, so budgets cannot be orphaned.
 
 ### Seed data and security
 - `npm run seed` clears the collections and inserts demo users, teams, services, ~6 months of cost entries, current-month budgets and alerts.
@@ -139,13 +143,14 @@ React page
 | `User` | `name`, `email` (unique, lowercase), `password` (bcrypt hash, `select: false`), `role` (`admin` / `member`, default `member`), `team` (optional ref) |
 | `Team` | `name` (unique), `description`, `createdBy` → `User` |
 | `Service` | `name`, `provider` (`AWS` / `Azure` / `GCP` / `Other`), `category` (`compute` / `storage` / `database` / `network` / `other`); unique on `name + provider` |
-| `CostEntry` | `team`, `service`, `amount` (min 0.01), `currency` (default `USD`), `date`, `notes` (max 300), `createdBy` → `User` |
+| `CostEntry` | `team`, `service`, `amount` (min 0.01), `currency` (default `USD`, one of `USD`/`EUR`/`GBP`/`CAD`/`AUD`/`INR`/`JPY`/`SGD`), `amountUsd` (auto-computed USD equivalent), `date`, `notes` (max 300), `createdBy` → `User` |
 | `Budget` | `team`, `service` (`null` = team-wide), `monthlyLimit` (min 0.01), `month`, `year`; unique on `team + service + month + year` |
 | `Alert` | `budget`, `team`, `level` (`warning` / `critical`), `message`, `month`, `year`, `isRead`; unique on `budget + level + month + year` |
 
 Notes:
 - Dates and budget months are evaluated in **UTC**.
-- `GET /api/costs` returns paginated results (`page`, `pages`, `total`, `data`) and supports `team`, `service`, `provider`, `from`, `to`, `page`, `limit`, `sort` (whitelisted sort fields).
+- Currency: cost entries keep their original `amount` and `currency`; `amountUsd` is recomputed on every save using the fixed reference rates in `server/utils/currency.js`. Budget status, alerts and all dashboard aggregations sum `amountUsd` (falling back to `amount` for legacy entries) so different currencies are never mixed.
+- `GET /api/costs` returns paginated results (`page`, `pages`, `total`, `data`) and supports `team`, `service`, `provider`, `from`, `to`, `page`, `limit`, `sort` (whitelisted sort fields). The Costs page exposes team/service/provider/date filters plus sort controls and clamps the current page when a filtered result set shrinks.
 - Dashboard endpoints: `/api/dashboard/summary`, `/by-service`, `/by-team`, `/trend?months=6`, `/budget-status`.
 
 ### API overview
@@ -272,7 +277,7 @@ Other client scripts:
 
 ```bash
 cd server && npm test   # Jest + Supertest + in-memory MongoDB
-cd client && npm test   # Vitest (budget logic + sample cost helpers)
+cd client && npm test   # Vitest (budget logic, sample costs, chart colours)
 ```
 
 ---
@@ -302,7 +307,8 @@ Facts from the project you can reference:
 - The design system is documented in `client/src/theme.md`, with Tailwind v4 tokens in `client/src/index.css` and shared UI components under `client/src/components/`.
 - The landing-page playground uses a pure reducer/helper module in `client/src/utils/budgetLogic.js`, covered by Vitest tests in `client/src/utils/budgetLogic.test.js`.
 - The admin “Add sample entries” helper is isolated in `client/src/utils/sampleCosts.js` with tests in `client/src/utils/sampleCosts.test.js`.
-- Server tests cover auth (including password-hash checks), security basics (login rate limit, no password hash exposure), and the seed script.
+- Server tests cover auth (including password-hash checks), security basics (login rate limit, no password hash exposure), the seed script, team/service CRUD and orphan-budget protection, cost CRUD/filtering/sorting/currency conversion, budget CRUD, alert reconciliation (including jumps, stale-alert removal and moving costs), and dashboard aggregations.
+- Client tests cover the budget/alert playground logic (including warning + critical alerts on a single jump), sample entry date clamping, and chart colour uniqueness.
 
 ---
 
@@ -315,8 +321,8 @@ Facts from the project you can reference:
 | Design system and shared UI | Tailwind v4 color tokens/theme, reusable components (Button, Input, Select, Modal, Toast, EmptyState, ErrorMessage, Loader), responsive app layout | `client/src/index.css`, `client/src/theme.md`, `client/src/components/` |
 | Public landing page and playground | Landing sections, public navbar, interactive budget/alert playground, CTA/footer, demo login buttons and demo banner | `client/src/pages/Landing.jsx`, `client/src/components/landing/`, `client/src/hooks/useDemoLogin.js` |
 | Authentication and access control | JWT register/login/session restore, protected and admin routes, role checks on API writes | `server/controllers/authController.js`, `server/middleware/`, `client/src/context/AuthContext.jsx`, `client/src/components/ProtectedRoute.jsx`, `client/src/components/AdminRoute.jsx` |
-| Dashboard, costs, budgets, alerts | Summary cards and Recharts charts; cost CRUD with filters/pagination/ownership; budgets CRUD with status; automatic threshold alerts and unread badge | `client/src/pages/`, `server/services/`, `server/controllers/` |
-| Admin management | Teams and services tabs with create/edit/delete | `client/src/pages/Admin.jsx`, `server/services/teamService.js`, `server/services/serviceService.js` |
+| Dashboard, costs, budgets, alerts | Summary cards and Recharts charts; cost CRUD with filters/sorting/pagination/ownership and currency conversion to USD; budgets CRUD with status; automatic threshold alerts and live unread badge | `client/src/pages/`, `server/services/`, `server/controllers/` |
+| Admin management | Teams and services tabs with create/edit/delete (blocked while cost entries or budgets reference them) | `client/src/pages/Admin.jsx`, `server/services/teamService.js`, `server/services/serviceService.js` |
 | Demo data seed | Clears collections, seeds users/teams/services/6 months of costs/current-month budgets, runs alert checks, prints credentials | `server/seed.js` |
 | Security pass | Helmet, restricted CORS, login rate limiting (10 attempts / 15 min), password hash exclusion, sanitized `.env.example` | `server/server.js`, `server/middleware/rateLimiter.js`, `server/routes/authRoutes.js`, `server/models/User.js` |
 | Tests | Server Jest/Supertest suites and client Vitest suites | `server/tests/`, `client/src/utils/*.test.js` |

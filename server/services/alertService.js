@@ -68,7 +68,12 @@ const getSpentForBudget = async (budget) => {
 
   const [result] = await CostEntry.aggregate([
     { $match: match },
-    { $group: { _id: null, total: { $sum: "$amount" } } },
+    {
+      $group: {
+        _id: null,
+        total: { $sum: { $ifNull: ["$amountUsd", "$amount"] } },
+      },
+    },
   ]);
 
   // No matching entries -> no result document -> spent is 0.
@@ -98,14 +103,127 @@ const buildAlertMessage = (budget, level, percentUsed, spent) => {
 };
 
 /**
- * The heart of Spendly. Called after a cost entry is created, updated or
- * deleted. It checks every budget that applies to that entry's team, service
- * and month, and creates a warning (>= 80%) or critical (>= 100%) alert when
- * a threshold is reached.
+ * Returns the alert levels required for a given budget usage percentage.
+ * Reaching >=100% requires both a warning and a critical alert, so a budget
+ * that jumps straight past both thresholds produces the same alerts as the
+ * landing-page playground. Never returns duplicates.
+ */
+const getRequiredAlertLevels = (percentUsed) => {
+  const levels = [];
+  if (percentUsed >= WARNING_THRESHOLD) {
+    levels.push("warning");
+  }
+  if (percentUsed >= CRITICAL_THRESHOLD) {
+    levels.push("critical");
+  }
+  return levels;
+};
+
+/**
+ * Reconciles the alerts for ONE budget with its current spending.
  *
- * Alerts are never duplicated: the upsert below only inserts when no alert
- * with the same (budget, level, month, year) exists, and the unique index on
- * Alert is the final guarantee at the database level.
+ * - Creates any missing warning/critical alert required by the current spend.
+ * - Updates existing alerts with the latest message (scope, limit, percent).
+ * - Removes alerts that are no longer justified (spending dropped below a
+ *   threshold) or that belong to an old month/team after a budget edit.
+ * - Preserves `isRead` on alerts that are still required.
+ *
+ * Called whenever a cost entry changes OR a budget is created/updated, so
+ * alerts can never get out of sync with the budget status.
+ *
+ * @returns {Promise<Array>} the alerts that were newly created
+ */
+const syncBudgetAlerts = async (budgetDoc) => {
+  const budgetId = toId(budgetDoc);
+
+  // Re-load with populated names when the caller passed a raw document.
+  let budget = budgetDoc;
+  const teamPopulated = budget.team && typeof budget.team === "object" && budget.team.name;
+  const serviceId = toId(budget.service);
+  const servicePopulated = !serviceId || (budget.service && budget.service.name);
+
+  if (!teamPopulated || !servicePopulated) {
+    budget = await Budget.findById(budgetId)
+      .populate("team", "name")
+      .populate("service", "name");
+
+    if (!budget) {
+      return [];
+    }
+  }
+
+  const teamId = toId(budget.team);
+  const spent = await getSpentForBudget(budget);
+  const percentUsed = calculatePercentUsed(spent, budget.monthlyLimit);
+  const levels = getRequiredAlertLevels(percentUsed);
+
+  // Drop alerts that are no longer required, or that point at an old period
+  // or team (after the budget's scope/month was edited).
+  if (levels.length === 0) {
+    await Alert.deleteMany({ budget: budget._id });
+    return [];
+  }
+
+  await Alert.deleteMany({
+    budget: budget._id,
+    $or: [
+      { level: { $nin: levels } },
+      { month: { $ne: budget.month } },
+      { year: { $ne: budget.year } },
+      { team: { $ne: teamId } },
+    ],
+  });
+
+  const newAlerts = [];
+
+  for (const level of levels) {
+    const message = buildAlertMessage(budget, level, percentUsed, spent);
+
+    try {
+      // Upsert keeps isRead on existing alerts while refreshing the message.
+      const result = await Alert.updateOne(
+        { budget: budget._id, level, month: budget.month, year: budget.year },
+        {
+          $set: {
+            team: teamId,
+            message,
+          },
+          $setOnInsert: {
+            budget: budget._id,
+            level,
+            month: budget.month,
+            year: budget.year,
+            isRead: false,
+          },
+        },
+        { upsert: true }
+      );
+
+      if (result.upsertedCount > 0) {
+        newAlerts.push({
+          budget: budget._id,
+          level,
+          month: budget.month,
+          year: budget.year,
+          message,
+        });
+      }
+    } catch (error) {
+      // Two requests at the same moment can both decide to upsert; the unique
+      // index lets one insert and rejects the other with error code 11000.
+      if (error.code !== 11000) {
+        throw error;
+      }
+    }
+  }
+
+  return newAlerts;
+};
+
+/**
+ * The heart of Spendly. Called after a cost entry is created, updated or
+ * deleted. It finds every budget that applies to that entry's team, service
+ * and month and reconciles its alerts with the new spending totals.
  *
  * @param {{ team, service, date }} costEntry - a CostEntry document (or any
  *        object with those three fields)
@@ -135,66 +253,9 @@ const checkBudgetThresholds = async (costEntry) => {
 
   const newAlerts = [];
 
-  // Budgets are few per team/month, so checking them one by one keeps the
-  // logic easy to follow.
   for (const budget of budgets) {
-    const spent = await getSpentForBudget(budget);
-    const percentUsed = calculatePercentUsed(spent, budget.monthlyLimit);
-
-    // Decide which alert level this spending requires.
-    // Critical wins if both thresholds have been crossed.
-    let level = null;
-    if (percentUsed >= CRITICAL_THRESHOLD) {
-      level = "critical";
-    } else if (percentUsed >= WARNING_THRESHOLD) {
-      level = "warning";
-    }
-
-    // Under 80%: nothing to alert.
-    if (!level) {
-      continue;
-    }
-
-    const message = buildAlertMessage(budget, level, percentUsed, spent);
-
-    try {
-      // Upsert = "update the matching alert, or insert it if it does not exist".
-      // $setOnInsert only applies when a NEW alert is inserted, so an existing
-      // alert keeps its original message and its isRead flag.
-      const result = await Alert.updateOne(
-        { budget: budget._id, level, month, year },
-        {
-          $setOnInsert: {
-            budget: budget._id,
-            team: teamId,
-            level,
-            message,
-            month,
-            year,
-            isRead: false,
-          },
-        },
-        { upsert: true }
-      );
-
-      // upsertedCount is 1 only when a new alert was actually inserted.
-      if (result.upsertedCount > 0) {
-        newAlerts.push({
-          budget: budget._id,
-          level,
-          month,
-          year,
-          message,
-        });
-      }
-    } catch (error) {
-      // Two requests at the same moment can both decide to upsert; the unique
-      // index lets one insert and rejects the other with error code 11000.
-      // That is exactly what we want (one alert), so we safely ignore it.
-      if (error.code !== 11000) {
-        throw error;
-      }
-    }
+    const created = await syncBudgetAlerts(budget);
+    newAlerts.push(...created);
   }
 
   return newAlerts;
@@ -237,6 +298,8 @@ const markAlertAsRead = async (id) => {
 
 module.exports = {
   getSpentForBudget,
+  getRequiredAlertLevels,
+  syncBudgetAlerts,
   checkBudgetThresholds,
   getAlerts,
   markAlertAsRead,

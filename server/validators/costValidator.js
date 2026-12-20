@@ -1,6 +1,7 @@
 const Joi = require("joi");
 
 const { PROVIDERS } = require("./serviceValidator");
+const { SUPPORTED_CURRENCIES } = require("../utils/currency");
 
 // A MongoDB ObjectId as a 24-character hex string.
 const objectId = Joi.string()
@@ -12,7 +13,11 @@ const costFields = {
   team: objectId,
   service: objectId,
   amount: Joi.number().min(0.01),
-  currency: Joi.string().trim().uppercase().pattern(/^[A-Z]{3}$/),
+  currency: Joi.string()
+    .trim()
+    .uppercase()
+    .valid(...SUPPORTED_CURRENCIES)
+    .messages({ "any.only": "{{#label}} must be a supported currency" }),
   date: Joi.date().iso(),
   notes: Joi.string().trim().max(300).allow(""),
 };

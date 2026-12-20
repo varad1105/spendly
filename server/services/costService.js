@@ -248,15 +248,20 @@ const updateCost = async (id, data, user) => {
   // Re-check budgets using the entry's NEW values.
   await alertService.checkBudgetThresholds(entry);
 
-  // If the entry moved to another month/year, the old month's budgets were
-  // affected too, so re-check the old values as well.
+  // If the entry moved to another team, service or month/year, the previous
+  // budget(s) were affected too, so re-check the old values as well. This
+  // also clears alerts for old budgets whose spend is now below threshold.
   const movedToAnotherMonth =
     previousState.date.getUTCMonth() !== entry.date.getUTCMonth() ||
     previousState.date.getUTCFullYear() !== entry.date.getUTCFullYear();
+  const movedToAnotherTeam =
+    previousState.team.toString() !== entry.team.toString();
+  const movedToAnotherService =
+    previousState.service.toString() !== entry.service.toString();
 
-  if (movedToAnotherMonth) {
+  if (movedToAnotherMonth || movedToAnotherTeam || movedToAnotherService) {
     // previousState has the old team, service and date - exactly what
-    // checkBudgetThresholds needs to evaluate the old month's budgets.
+    // checkBudgetThresholds needs to evaluate the old budgets.
     await alertService.checkBudgetThresholds(previousState);
   }
 
@@ -279,8 +284,8 @@ const deleteCost = async (id, user) => {
   await entry.deleteOne();
 
   // Spending for this team/service/month just dropped, so re-check the
-  // affected budgets. Deleting can never trigger a new alert, but re-checking
-  // keeps the rule consistent: every change to a cost entry re-evaluates budgets.
+  // affected budgets. Re-checking reconciles alerts: it can never create a
+  // new alert, and removes alerts that are no longer justified.
   await alertService.checkBudgetThresholds(entry);
 
   await entry.populate(POPULATE);

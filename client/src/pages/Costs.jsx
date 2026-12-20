@@ -5,6 +5,8 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../components/Toast";
 import { formatCurrency, formatDate, toDateInputValue } from "../services/format";
 import { buildSampleEntries } from "../utils/sampleCosts";
+import { notifyAlertsChanged } from "../utils/alertEvents";
+import { CURRENCIES, DEFAULT_CURRENCY } from "../utils/currencies";
 import Button from "../components/Button";
 import Input from "../components/Input";
 import Select from "../components/Select";
@@ -15,13 +17,28 @@ import ErrorMessage from "../components/ErrorMessage";
 
 const PAGE_SIZE = 10;
 
-const EMPTY_FILTERS = { team: "", service: "", from: "", to: "" };
+const EMPTY_FILTERS = { team: "", service: "", provider: "", from: "", to: "" };
 
-// Default values for a brand new entry: today's date (UTC), empty amount/notes.
+// Matches the provider enum on the server's Service model.
+const PROVIDERS = ["AWS", "Azure", "GCP", "Other"];
+
+// Sort options accepted by GET /api/costs (whitelisted in costValidator.js).
+const DEFAULT_SORT = "-date";
+const SORT_OPTIONS = [
+  { value: "-date", label: "Newest first" },
+  { value: "date", label: "Oldest first" },
+  { value: "-amount", label: "Highest amount" },
+  { value: "amount", label: "Lowest amount" },
+  { value: "-createdAt", label: "Recently added" },
+  { value: "createdAt", label: "Oldest added" },
+];
+
+// Default values for a brand new entry: today's date (UTC), USD, empty fields.
 const getEmptyForm = () => ({
   team: "",
   service: "",
   amount: "",
+  currency: DEFAULT_CURRENCY,
   date: toDateInputValue(new Date()),
   notes: "",
 });
@@ -53,6 +70,12 @@ const validateCostForm = (form) => {
     errors.date = "Date is required";
   }
 
+  if (!form.currency) {
+    errors.currency = "Currency is required";
+  } else if (!CURRENCIES.some((currency) => currency.code === form.currency)) {
+    errors.currency = "Choose a supported currency";
+  }
+
   if (form.notes.length > 300) {
     errors.notes = "Notes cannot exceed 300 characters";
   }
@@ -82,6 +105,7 @@ const Costs = () => {
   //      was last submitted with "Apply filters" (and is what we fetch with). ----
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState(EMPTY_FILTERS);
+  const [sortBy, setSortBy] = useState(DEFAULT_SORT);
   const [filterError, setFilterError] = useState(null);
 
   // ---- Add / Edit modal ----
@@ -134,9 +158,11 @@ const Costs = () => {
     };
   }, [reloadKey]);
 
-  // Load the current page of cost entries whenever the applied filters or page change.
+  // Load the current page of cost entries whenever the applied filters,
+  // sort order or page change.
   useEffect(() => {
     let cancelled = false;
+    let reloadingForPage = false;
 
     const loadCosts = async () => {
       setLoading(true);
@@ -144,7 +170,7 @@ const Costs = () => {
 
       try {
         // Only send filters that have a value; the backend ignores the rest.
-        const params = { page, limit: PAGE_SIZE };
+        const params = { page, limit: PAGE_SIZE, sort: sortBy };
         Object.entries(appliedFilters).forEach(([key, value]) => {
           if (value) params[key] = value;
         });
@@ -153,9 +179,21 @@ const Costs = () => {
         if (cancelled) return;
 
         // Shape: { success, data, total, page, pages }
-        setCosts(response.data.data);
-        setTotal(response.data.total);
-        setPages(response.data.pages);
+        const { data, total: responseTotal, pages: responsePages } = response.data;
+        const lastPage = Math.max(responsePages || 0, 1);
+
+        // Editing/deleting rows can shrink the result set so the current page
+        // no longer exists (e.g. page 2 of 1). Jump to the last valid page
+        // instead of rendering an empty page with broken pagination text.
+        if (page > lastPage) {
+          reloadingForPage = true;
+          setPage(lastPage);
+          return;
+        }
+
+        setCosts(data);
+        setTotal(responseTotal);
+        setPages(responsePages);
       } catch (err) {
         if (cancelled) return;
         setError(getErrorMessage(err, "Could not load cost entries."));
@@ -163,7 +201,8 @@ const Costs = () => {
         setTotal(0);
         setPages(0);
       } finally {
-        if (!cancelled) setLoading(false);
+        // Keep the loader visible while we re-fetch the clamped page.
+        if (!cancelled && !reloadingForPage) setLoading(false);
       }
     };
 
@@ -173,7 +212,7 @@ const Costs = () => {
     return () => {
       cancelled = true;
     };
-  }, [appliedFilters, page, reloadKey]);
+  }, [appliedFilters, page, sortBy, reloadKey]);
 
   // Members can only edit/delete their own entries; admins can change any entry.
   const canModify = (cost) => {
@@ -204,11 +243,13 @@ const Costs = () => {
   const handleClearFilters = () => {
     setFilters(EMPTY_FILTERS);
     setAppliedFilters(EMPTY_FILTERS);
+    setSortBy(DEFAULT_SORT);
     setFilterError(null);
     setPage(1);
   };
 
-  const hasDraftFilters = Object.values(filters).some(Boolean);
+  const hasDraftFilters =
+    Object.values(filters).some(Boolean) || sortBy !== DEFAULT_SORT;
   const hasAppliedFilters = Object.values(appliedFilters).some(Boolean);
 
   // ---------- Add / Edit handlers ----------
@@ -227,6 +268,7 @@ const Costs = () => {
       team: cost.team?._id || "",
       service: cost.service?._id || "",
       amount: String(cost.amount),
+      currency: cost.currency || DEFAULT_CURRENCY,
       date: toDateInputValue(cost.date),
       notes: cost.notes || "",
     });
@@ -264,6 +306,7 @@ const Costs = () => {
       team: form.team,
       service: form.service,
       amount: Number(form.amount),
+      currency: form.currency,
       date: form.date,
       notes: form.notes.trim(),
     };
@@ -279,6 +322,8 @@ const Costs = () => {
         showToast("Cost entry added", "success");
       }
       setFormOpen(false);
+      // Adding/editing a cost can create or clear budget alerts.
+      notifyAlertsChanged();
       setReloadKey((key) => key + 1);
     } catch (err) {
       // e.g. 404 "Team not found" if the team was deleted in the meantime,
@@ -313,6 +358,8 @@ const Costs = () => {
       await api.delete(`/costs/${deleteTarget._id}`);
       showToast("Cost entry deleted", "success");
       setDeleteTarget(null);
+      // Removing spend can clear alerts that are no longer justified.
+      notifyAlertsChanged();
 
       // If we just removed the only row on a page after page 1, step back one
       // page (which triggers a reload); otherwise reload the current page.
@@ -369,6 +416,8 @@ const Costs = () => {
     } finally {
       setSampleProgress(null);
       setPage(1);
+      // Sample entries may have created alerts.
+      if (completed > 0) notifyAlertsChanged();
       // Refresh even after a partial failure so any entries already created show.
       setReloadKey((key) => key + 1);
     }
@@ -394,7 +443,7 @@ const Costs = () => {
         onSubmit={handleApplyFilters}
         className="rounded-xl border border-border bg-surface p-4 shadow-sm sm:p-5"
       >
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Select
             id="filter-team"
             name="team"
@@ -425,6 +474,21 @@ const Costs = () => {
             ))}
           </Select>
 
+          <Select
+            id="filter-provider"
+            name="provider"
+            label="Provider"
+            value={filters.provider}
+            onChange={handleFilterChange}
+          >
+            <option value="">All providers</option>
+            {PROVIDERS.map((provider) => (
+              <option key={provider} value={provider}>
+                {provider}
+              </option>
+            ))}
+          </Select>
+
           <Input
             id="filter-from"
             name="from"
@@ -442,6 +506,23 @@ const Costs = () => {
             value={filters.to}
             onChange={handleFilterChange}
           />
+
+          <Select
+            id="filter-sort"
+            name="sort"
+            label="Sort by"
+            value={sortBy}
+            onChange={(event) => {
+              setSortBy(event.target.value);
+              setPage(1);
+            }}
+          >
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
         </div>
 
         {filterError && (
@@ -717,23 +798,39 @@ const Costs = () => {
               type="number"
               step="0.01"
               min="0.01"
-              label="Amount (USD)"
+              label="Amount"
               placeholder="0.00"
               value={form.amount}
               onChange={handleFormChange}
               error={formErrors.amount}
             />
 
-            <Input
-              id="cost-date"
-              name="date"
-              type="date"
-              label="Date"
-              value={form.date}
+            <Select
+              id="cost-currency"
+              name="currency"
+              label="Currency"
+              hint="Budgets and dashboards use USD equivalents."
+              value={form.currency}
               onChange={handleFormChange}
-              error={formErrors.date}
-            />
+              error={formErrors.currency}
+            >
+              {CURRENCIES.map((currency) => (
+                <option key={currency.code} value={currency.code}>
+                  {currency.label}
+                </option>
+              ))}
+            </Select>
           </div>
+
+          <Input
+            id="cost-date"
+            name="date"
+            type="date"
+            label="Date"
+            value={form.date}
+            onChange={handleFormChange}
+            error={formErrors.date}
+          />
 
           <div className="space-y-1.5">
             <label

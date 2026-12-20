@@ -4,25 +4,17 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { formatCurrency } from "../../services/format";
 import {
   calcPercent,
-  evaluateAlerts,
   getStatus,
   groupBy,
+  reconcileAlerts,
   roundToTwoDecimals,
 } from "../../utils/budgetLogic";
+import { getChartColor } from "../../utils/chartColors";
 import Button from "../Button";
 import Input from "../Input";
 import Select from "../Select";
 
 const SERVICES = ["EC2", "S3", "RDS", "Lambda", "CloudFront"];
-
-const CHART_COLORS = [
-  "var(--color-brand)",
-  "var(--color-accent)",
-  "var(--color-navy)",
-  "var(--color-chart-slate)",
-  "var(--color-warning)",
-  "var(--color-chart-indigo)",
-];
 
 const STATUS_STYLES = {
   green: {
@@ -82,45 +74,78 @@ const createAlertRecords = (newAlerts, now, startIndex) => {
   }));
 };
 
+// Reconciles alerts with the new spending total and attaches ids/timestamps
+// to any newly required alerts so they can be listed, highlighted and timed.
+const mergeAlerts = (existingAlerts, spent, budget, now) => {
+  const synced = reconcileAlerts(existingAlerts, spent, budget);
+  let newIndex = 0;
+
+  return synced.map((alert) => {
+    if (alert.id) return alert;
+    const [record] = createAlertRecords(
+      [alert],
+      now,
+      existingAlerts.length + newIndex
+    );
+    newIndex += 1;
+    return record;
+  });
+};
+
 const budgetReducer = (state, action) => {
   switch (action.type) {
     case "ADD_ENTRY": {
       const entries = [...state.entries, action.payload.entry];
       const spent = getTotalSpent(entries);
-      const newAlerts = evaluateAlerts(state.alerts, spent, state.budget);
+      const alerts = mergeAlerts(
+        state.alerts,
+        spent,
+        state.budget,
+        action.payload.now
+      );
 
       return {
         ...state,
         entries,
-        alerts: [
-          ...state.alerts,
-          ...createAlertRecords(newAlerts, action.payload.now, state.alerts.length),
-        ],
+        alerts,
       };
     }
 
-    // Budget changes update the live percentage/bar only. Like the real app,
-    // alerts are created when cost entries change, not when a budget is edited.
-    case "SET_BUDGET":
+    // Budget changes re-evaluate alerts too, matching the real app: lowering
+    // a limit can trigger alerts and raising it can clear them.
+    case "SET_BUDGET": {
+      const budget = roundToTwoDecimals(action.payload.budget);
+      const spent = getTotalSpent(state.entries);
+      const alerts = mergeAlerts(
+        state.alerts,
+        spent,
+        budget,
+        action.payload.now
+      );
+
       return {
         ...state,
-        budget: roundToTwoDecimals(action.payload.budget),
+        budget,
+        alerts,
       };
+    }
 
     case "REMOVE_ENTRY": {
       const entries = state.entries.filter(
         (entry) => entry.id !== action.payload.id
       );
       const spent = getTotalSpent(entries);
-      const newAlerts = evaluateAlerts(state.alerts, spent, state.budget);
+      const alerts = mergeAlerts(
+        state.alerts,
+        spent,
+        state.budget,
+        action.payload.now
+      );
 
       return {
         ...state,
         entries,
-        alerts: [
-          ...state.alerts,
-          ...createAlertRecords(newAlerts, action.payload.now, state.alerts.length),
-        ],
+        alerts,
       };
     }
 
@@ -219,7 +244,7 @@ const Playground = () => {
     if (rounded !== budget) {
       dispatch({
         type: "SET_BUDGET",
-        payload: { budget: rounded },
+        payload: { budget: rounded, now: Date.now() },
       });
     }
   };
@@ -559,7 +584,7 @@ const Playground = () => {
                             {chartData.map((entry, index) => (
                               <Cell
                                 key={entry.name}
-                                fill={CHART_COLORS[index % CHART_COLORS.length]}
+                                fill={getChartColor(index)}
                               />
                             ))}
                           </Pie>
@@ -592,8 +617,7 @@ const Playground = () => {
                             <span
                               className="h-2.5 w-2.5 shrink-0 rounded-full"
                               style={{
-                                backgroundColor:
-                                  CHART_COLORS[index % CHART_COLORS.length],
+                                backgroundColor: getChartColor(index),
                               }}
                               aria-hidden="true"
                             />

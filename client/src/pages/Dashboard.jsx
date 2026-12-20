@@ -26,17 +26,7 @@ import Button from "../components/Button";
 import Loader from "../components/Loader";
 import EmptyState from "../components/EmptyState";
 import ErrorMessage from "../components/ErrorMessage";
-
-// Chart palette, in the required order: brand, accent, navy, slate, warning,
-// indigo. These resolve to the design tokens defined in index.css.
-const CHART_COLORS = [
-  "var(--color-brand)",
-  "var(--color-accent)",
-  "var(--color-navy)",
-  "var(--color-chart-slate)",
-  "var(--color-warning)",
-  "var(--color-chart-indigo)",
-];
+import { getChartColor } from "../utils/chartColors";
 
 // Colours for the budget progress bars, matching the Budgets page.
 const STATUS_STYLES = {
@@ -347,7 +337,7 @@ const Dashboard = () => {
                       {byService.map((entry, index) => (
                         <Cell
                           key={`${entry.name}-${entry.provider}-${index}`}
-                          fill={CHART_COLORS[index % CHART_COLORS.length]}
+                          fill={getChartColor(index)}
                         />
                       ))}
                     </Pie>
@@ -379,7 +369,7 @@ const Dashboard = () => {
                     <span className="flex min-w-0 items-center gap-2">
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: CHART_COLORS[index % CHART_COLORS.length] }}
+                        style={{ backgroundColor: getChartColor(index) }}
                         aria-hidden="true"
                       />
                       <span className="min-w-0">

@@ -1,5 +1,7 @@
 const mongoose = require("mongoose");
 
+const { SUPPORTED_CURRENCIES, convertToUsd } = require("../utils/currency");
+
 const costEntrySchema = new mongoose.Schema(
   {
     team: {
@@ -19,9 +21,19 @@ const costEntrySchema = new mongoose.Schema(
     },
     currency: {
       type: String,
+      enum: {
+        values: SUPPORTED_CURRENCIES,
+        message: "{VALUE} is not a supported currency",
+      },
       default: "USD",
       uppercase: true,
       trim: true,
+    },
+    // USD equivalent of `amount`, kept in sync on every save so budgets and
+    // dashboard aggregations never mix currencies.
+    amountUsd: {
+      type: Number,
+      min: [0, "USD amount cannot be negative"],
     },
     date: {
       type: Date,
@@ -41,6 +53,15 @@ const costEntrySchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+// Keep amountUsd in sync with amount + currency on every save, regardless of
+// whether the caller came through the API service or used the model directly.
+costEntrySchema.pre("save", function () {
+  const converted = convertToUsd(this.amount, this.currency);
+  if (converted !== null) {
+    this.amountUsd = converted;
+  }
+});
 
 // These indexes speed up the most common reads: "costs for this team/service
 // between two dates, newest first".

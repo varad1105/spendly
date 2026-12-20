@@ -56,6 +56,23 @@ const makeAlert = (level, percent) => {
 };
 
 /**
+ * Returns the alert levels required for a usage percentage:
+ *   < 80%   -> []
+ *   80-99%  -> ["warning"]
+ *   >= 100% -> ["warning", "critical"]
+ */
+export const getRequiredAlertLevels = (percent) => {
+  const value = Number(percent);
+  if (!Number.isFinite(value) || value < WARNING_THRESHOLD) return [];
+
+  const levels = ["warning"];
+  if (value >= CRITICAL_THRESHOLD) {
+    levels.push("critical");
+  }
+  return levels;
+};
+
+/**
  * Returns only the NEW alerts required for this spending level.
  *
  * - Under 80%: no alerts.
@@ -66,7 +83,7 @@ const makeAlert = (level, percent) => {
  */
 export const evaluateAlerts = (prevAlerts, spent, limit) => {
   const percent = calcPercent(spent, limit);
-  if (percent < WARNING_THRESHOLD) return [];
+  const requiredLevels = getRequiredAlertLevels(percent);
 
   const existingLevels = new Set(
     (Array.isArray(prevAlerts) ? prevAlerts : [])
@@ -74,23 +91,40 @@ export const evaluateAlerts = (prevAlerts, spent, limit) => {
       .filter(Boolean)
   );
 
-  const newAlerts = [];
+  return requiredLevels
+    .filter((level) => !existingLevels.has(level))
+    .map((level) => makeAlert(level, percent));
+};
 
-  if (percent >= CRITICAL_THRESHOLD) {
-    if (!existingLevels.has("warning")) {
-      newAlerts.push(makeAlert("warning", percent));
+/**
+ * Reconciles the alert list with the current spending level, mirroring the
+ * server's syncBudgetAlerts: removes alerts that no longer apply, refreshes
+ * the message/percent of alerts that still apply, and adds missing levels.
+ * Object alerts keep their extra fields (id, createdAt) so React can diff them.
+ */
+export const reconcileAlerts = (prevAlerts, spent, limit) => {
+  const percent = calcPercent(spent, limit);
+  const requiredLevels = getRequiredAlertLevels(percent);
+  const previous = Array.isArray(prevAlerts) ? prevAlerts : [];
+  const byLevel = new Map();
+
+  for (const alert of previous) {
+    const level = typeof alert === "string" ? alert : alert?.level;
+    if (level && !byLevel.has(level)) {
+      byLevel.set(level, alert);
     }
-    if (!existingLevels.has("critical")) {
-      newAlerts.push(makeAlert("critical", percent));
-    }
-    return newAlerts;
   }
 
-  if (!existingLevels.has("warning")) {
-    newAlerts.push(makeAlert("warning", percent));
-  }
+  return requiredLevels.map((level) => {
+    const existing = byLevel.get(level);
+    const fresh = makeAlert(level, percent);
 
-  return newAlerts;
+    if (existing && typeof existing === "object") {
+      return { ...existing, ...fresh };
+    }
+
+    return fresh;
+  });
 };
 
 /**

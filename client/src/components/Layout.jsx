@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import { isDemoUser } from "../hooks/useDemoLogin";
+import { ALERTS_CHANGED_EVENT } from "../utils/alertEvents";
 import { useToast } from "./Toast";
 import Button from "./Button";
 
@@ -32,8 +33,9 @@ const Layout = () => {
 
   const links = user?.role === "admin" ? [...NAV_LINKS, ADMIN_LINK] : NAV_LINKS;
 
-  // Keep the navbar bell badge in sync with the current page: re-checking on
-  // navigation refreshes the count after alerts are read or new costs added.
+  // Keep the navbar bell badge in sync: refresh on navigation, on window
+  // focus, and whenever a page signals that alerts changed (marking an alert
+  // read, adding/editing costs or budgets, etc.) while staying on the page.
   useEffect(() => {
     let cancelled = false;
 
@@ -48,9 +50,18 @@ const Layout = () => {
       }
     };
 
+    const handleAlertsChanged = () => {
+      loadUnreadAlerts();
+    };
+
     loadUnreadAlerts();
+    window.addEventListener(ALERTS_CHANGED_EVENT, handleAlertsChanged);
+    window.addEventListener("focus", handleAlertsChanged);
+
     return () => {
       cancelled = true;
+      window.removeEventListener(ALERTS_CHANGED_EVENT, handleAlertsChanged);
+      window.removeEventListener("focus", handleAlertsChanged);
     };
   }, [location.pathname]);
 
