@@ -21,12 +21,6 @@ const app = express();
 
 // --- Global middleware (runs on every request, in this order) ---
 
-// Adds common security-related HTTP headers.
-app.use(helmet());
-
-// Allows browsers from our React app (local + Vercel + CLIENT_URL) to call this API.
-// --- Global middleware (runs on every request, in this order) ---
-
 // Allows browsers from our React app (local + Vercel + CLIENT_URL) to call this API.
 const allowedOrigins = [
   "http://localhost:5173",
@@ -48,9 +42,9 @@ const corsOptions = {
   allowedHeaders: ["Content-Type", "Authorization"],
 };
 
-// Run CORS before Helmet and explicitly handle OPTIONS preflight requests
+// cors() already answers OPTIONS preflight requests, so no app.options("*") is needed.
+// (Express 5 no longer accepts a bare "*" as a route path.)
 app.use(cors(corsOptions));
-app.options("*", cors(corsOptions));
 
 // Adds common security-related HTTP headers.
 app.use(helmet());
