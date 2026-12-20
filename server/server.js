@@ -22,20 +22,31 @@ const app = express();
 // --- Global middleware (runs on every request, in this order) ---
 
 // Allows browsers from our React app (local + Vercel + CLIENT_URL) to call this API.
+// CLIENT_URL can hold one URL or several, separated by commas.
+const clientUrls = (process.env.CLIENT_URL || "")
+  .split(",")
+  .map((url) => url.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
 const allowedOrigins = [
   "http://localhost:5173",
-  "https://vercel.app",
   "https://spendly-sandy-seven.vercel.app",
-  process.env.CLIENT_URL?.trim().replace(/\/+$/, ""),
-].filter(Boolean);
+  ...clientUrls,
+];
+
+// Vercel creates a new URL for every branch and deployment, such as
+// https://spendly-git-main-varad2.vercel.app. This pattern allows those
+// preview URLs for this Vercel account only.
+const vercelPreviewPattern = /^https:\/\/spendly(-[a-z0-9]+)*-varad2\.vercel\.app$/;
 
 const corsOptions = {
   origin: (origin, callback) => {
     // Allow non-browser requests (curl, Postman, Render health checks) and allowed origins.
-    if (!origin || allowedOrigins.includes(origin)) {
+    if (!origin || allowedOrigins.includes(origin) || vercelPreviewPattern.test(origin)) {
       return callback(null, true);
     }
-    return callback(new Error(`CORS blocked for origin: ${origin}`));
+    // false = no CORS headers, so the browser blocks it (instead of a 500 error).
+    return callback(null, false);
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
