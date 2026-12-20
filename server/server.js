@@ -64,6 +64,10 @@ app.use(cors(corsOptions));
 // Adds common security-related HTTP headers.
 app.use(helmet());
 
+// Parses JSON request bodies into req.body. Without this, req.body is
+// undefined in Express 5 and every POST/PUT/PATCH handler crashes.
+app.use(express.json({ limit: "1mb" }));
+
 // --- Routes ---
 
 // Health check: lets us (and hosting platforms) confirm the API is alive.
