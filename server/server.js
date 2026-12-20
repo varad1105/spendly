@@ -45,7 +45,6 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
-app.options("*", cors(corsOptions));
 
 // Logs incoming requests. "dev" gives short colored output for development.
 app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
