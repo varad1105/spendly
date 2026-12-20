@@ -19,6 +19,10 @@ const notFound = require("./middleware/notFound");
 
 const app = express();
 
+// Render (and most hosts) put a proxy in front of the app. Trusting it lets
+// express-rate-limit see each visitor's real IP instead of the proxy's IP.
+app.set("trust proxy", 1);
+
 // --- Global middleware (runs on every request, in this order) ---
 
 // Allows browsers from our React app (local + Vercel + CLIENT_URL) to call this API.
