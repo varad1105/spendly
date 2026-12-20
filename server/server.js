@@ -25,8 +25,12 @@ const app = express();
 app.use(helmet());
 
 // Allows browsers from our React app (local + Vercel + CLIENT_URL) to call this API.
+// --- Global middleware (runs on every request, in this order) ---
+
+// Allows browsers from our React app (local + Vercel + CLIENT_URL) to call this API.
 const allowedOrigins = [
   "http://localhost:5173",
+  "https://vercel.app",
   "https://spendly-sandy-seven.vercel.app",
   process.env.CLIENT_URL?.trim().replace(/\/+$/, ""),
 ].filter(Boolean);
@@ -44,13 +48,12 @@ const corsOptions = {
   allowedHeaders: ["Content-Type", "Authorization"],
 };
 
+// Run CORS before Helmet and explicitly handle OPTIONS preflight requests
 app.use(cors(corsOptions));
+app.options("*", cors(corsOptions));
 
-// Logs incoming requests. "dev" gives short colored output for development.
-app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
-
-// Parses JSON request bodies into req.body.
-app.use(express.json());
+// Adds common security-related HTTP headers.
+app.use(helmet());
 
 // --- Routes ---
 
